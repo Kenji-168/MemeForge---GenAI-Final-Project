@@ -1,0 +1,362 @@
+import streamlit as st
+
+from PIL import Image, ImageOps
+from io import BytesIO
+
+from ai_engine import (
+    initialize_client,
+    analyze_image,
+    generate_captions
+)
+
+from meme_renderer import (
+    generate_memes,
+    export_meme
+)
+
+
+# ==============================
+# PAGE CONFIGURATION
+# ==============================
+
+st.set_page_config(
+    page_title="MemeForge",
+    page_icon="🔥",
+    layout="wide"
+)
+
+st.title("🔥 MemeForge")
+
+st.caption(
+    "Your image. Your humor. Your meme."
+)
+
+
+# ==============================
+# API CONFIGURATION
+# ==============================
+
+try:
+    client = initialize_client(
+        st.secrets["GROQ_API_KEY"]
+    )
+
+except Exception:
+    st.error("Groq API configuration is missing.")
+    st.stop()
+
+
+# ==============================
+# SESSION STATE
+# ==============================
+
+defaults = {
+    "reference_image": None,
+    "image_analysis": "",
+    "variations": [],
+    "generated_memes": [],
+    "message": "",
+    "humor_style": "",
+    "iteration": 0
+}
+
+for key, value in defaults.items():
+
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+# ==============================
+# APPLICATION LAYOUT
+# ==============================
+
+left, right = st.columns([1, 2], gap="large")
+
+
+# ==============================
+# USER INPUT
+# ==============================
+
+with left:
+
+    st.header("1. Create your meme")
+
+    uploaded_image = st.file_uploader(
+        "Upload a reference image",
+        type=["png", "jpg", "jpeg", "webp"]
+    )
+
+    reference_image = None
+
+    if uploaded_image is not None:
+
+        try:
+            reference_image = Image.open(
+                BytesIO(uploaded_image.getvalue())
+            )
+
+            reference_image = ImageOps.exif_transpose(
+                reference_image
+            ).convert("RGB")
+
+            st.image(
+                reference_image,
+                caption="Reference image",
+                width=300
+            )
+
+        except Exception:
+            reference_image = None
+            st.error("Unable to open the uploaded image.")
+
+    message = st.text_area(
+        "What do you want your meme to express?",
+        placeholder="Describe a situation, message or joke...",
+        height=120
+    )
+
+    humor_style = st.selectbox(
+        "Humor style",
+        [
+            "Sarcastic",
+            "Relatable",
+            "Absurd",
+            "Wholesome",
+            "Dry Humor",
+            "Satirical",
+            "Random"
+        ]
+    )
+
+    generate_button = st.button(
+        "🔥 Generate Memes",
+        type="primary",
+        use_container_width=True
+    )
+
+
+    # Initial meme generation
+    if generate_button:
+
+        if reference_image is None:
+
+            st.warning("Please upload a reference image.")
+
+        elif not message.strip():
+
+            st.warning("Please enter an intended message.")
+
+        else:
+
+            try:
+
+                with st.spinner("Analyzing your reference image..."):
+
+                    analysis = analyze_image(
+                        client,
+                        reference_image
+                    )
+
+                with st.spinner("Generating meme variations..."):
+
+                    variations = generate_captions(
+                        client,
+                        analysis,
+                        message,
+                        humor_style
+                    )
+
+                    memes = generate_memes(
+                        reference_image,
+                        variations
+                    )
+
+                st.session_state.reference_image = (
+                    reference_image.copy()
+                )
+
+                st.session_state.image_analysis = analysis
+                st.session_state.variations = variations
+                st.session_state.generated_memes = memes
+                st.session_state.message = message
+                st.session_state.humor_style = humor_style
+                st.session_state.iteration = 1
+
+                st.session_state.pop(
+                    "selected_meme", None
+                )
+
+                st.success("Four memes generated!")
+
+            except Exception as error:
+
+                st.error(
+                    f"Generation failed: {error}"
+                )
+
+
+# ==============================
+# GENERATED RESULTS
+# ==============================
+
+with right:
+
+    st.header("2. Generated memes")
+
+    if not st.session_state.generated_memes:
+
+        st.info(
+            "Your generated memes will appear here."
+        )
+
+    else:
+
+        st.caption(
+            f"Generation round: {st.session_state.iteration}"
+        )
+
+        st.caption(
+            f"Message: {st.session_state.message} | "
+            f"Style: {st.session_state.humor_style}"
+        )
+
+        memes = st.session_state.generated_memes
+
+        gallery = st.columns(2)
+
+        for i, meme in enumerate(memes):
+
+            with gallery[i % 2]:
+
+                st.image(
+                    meme,
+                    caption=f"Variation {i + 1}",
+                    use_container_width=True
+                )
+
+                st.download_button(
+                    label=f"Download Variation {i + 1}",
+                    data=export_meme(meme),
+                    file_name=f"MemeForge_{i + 1}.png",
+                    mime="image/png",
+                    key=f"download_{i}",
+                    use_container_width=True
+                )
+
+
+        # ==============================
+        # INTERACTIVE REFINEMENT
+        # ==============================
+
+        st.divider()
+
+        st.header("3. Refine your meme")
+
+        selected_index = st.radio(
+            "Choose your favorite variation",
+            options=list(range(len(memes))),
+            format_func=lambda i: f"Variation {i + 1}",
+            horizontal=True,
+            key="selected_meme"
+        )
+
+        feedback = st.text_area(
+            "What would you like to change?",
+            placeholder=(
+                "Make it more sarcastic, shorter, "
+                "more absurd, or change the joke..."
+            ),
+            key="feedback"
+        )
+
+        refine_col, download_col = st.columns(2)
+
+        with refine_col:
+
+            refine_button = st.button(
+                "✨ Refine Selected Meme",
+                type="primary",
+                use_container_width=True
+            )
+
+        with download_col:
+
+            st.download_button(
+                label="Download Selected Meme",
+                data=export_meme(memes[selected_index]),
+                file_name="MemeForge_Final.png",
+                mime="image/png",
+                use_container_width=True
+            )
+
+
+        # Refine selected meme
+        if refine_button:
+
+            if not feedback.strip():
+
+                st.warning("Please provide some feedback.")
+
+            else:
+
+                try:
+
+                    selected = st.session_state.variations[
+                        selected_index
+                    ]
+
+                    previous_caption = (
+                        f"Top: {selected['top_text']}\n"
+                        f"Bottom: {selected['bottom_text']}"
+                    )
+
+                    with st.spinner("Refining your meme..."):
+
+                        revised_variations = generate_captions(
+                            client=client,
+                            image_analysis=(
+                                st.session_state.image_analysis
+                            ),
+                            message=st.session_state.message,
+                            humor_style=st.session_state.humor_style,
+                            previous_caption=previous_caption,
+                            feedback=feedback
+                        )
+
+                        revised_memes = generate_memes(
+                            st.session_state.reference_image,
+                            revised_variations
+                        )
+
+                    st.session_state.variations = revised_variations
+                    st.session_state.generated_memes = revised_memes
+
+                    st.session_state.iteration += 1
+
+                    st.rerun()
+
+                except Exception as error:
+
+                    st.error(
+                        f"Refinement failed: {error}"
+                    )
+
+
+        # Show AI image analysis
+        with st.expander("View AI image analysis"):
+
+            st.write(
+                st.session_state.image_analysis
+            )
+
+
+# ==============================
+# FOOTER
+# ==============================
+
+st.divider()
+
+st.caption(
+    "MemeForge | Generative AI Final Project | "
+    "Powered by Groq, Qwen, GPT-OSS and Pillow"
+)

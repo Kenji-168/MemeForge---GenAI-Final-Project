@@ -1,0 +1,146 @@
+from PIL import Image, ImageDraw, ImageFont
+from io import BytesIO
+
+
+# Load a suitable meme font
+def load_font(size):
+
+    fonts = [
+        "impact.ttf",
+        "arialbd.ttf",
+        "DejaVuSans-Bold.ttf"
+    ]
+
+    for font_name in fonts:
+        try:
+            return ImageFont.truetype(font_name, size)
+        except OSError:
+            continue
+
+    return ImageFont.load_default(size=size)
+
+
+# Render captions onto an image
+def render_meme(image, top_text="", bottom_text=""):
+
+    meme = image.copy().convert("RGB")
+    meme.thumbnail((1600, 1600))
+
+    w, h = meme.size
+
+    scale = min(600 / w, 1600 / h)
+
+    if scale > 1:
+        meme = meme.resize(
+            (round(w * scale), round(h * scale)),
+            Image.Resampling.LANCZOS
+        )
+
+    w, h = meme.size
+
+    draw = ImageDraw.Draw(meme)
+
+    margin = max(4, int(min(w, h) * 0.04))
+
+
+    def add_caption(text, bottom=False):
+
+        text = " ".join(text.upper().split())
+
+        if not text:
+            return
+
+        font_size = max(10, int(min(w, h) * 0.11))
+
+        for size in range(font_size, 5, -1):
+
+            font = load_font(size)
+            stroke = max(1, size // 15)
+
+            lines = []
+            line = ""
+
+            for word in text.split():
+
+                candidate = f"{line} {word}".strip()
+
+                if draw.textlength(candidate, font=font) <= (
+                    w - 2 * (margin + stroke)
+                ):
+                    line = candidate
+                else:
+                    if line:
+                        lines.append(line)
+
+                    line = word
+
+            if line:
+                lines.append(line)
+
+            caption = "\n".join(lines)
+
+            bbox = draw.multiline_textbbox(
+                (0, 0),
+                caption,
+                font=font,
+                stroke_width=stroke,
+                spacing=3,
+                align="center"
+            )
+
+            tw = bbox[2] - bbox[0]
+            th = bbox[3] - bbox[1]
+
+            if tw <= w - 2 * margin and th <= h * 0.30:
+                break
+
+        else:
+            raise ValueError(
+                "Caption is too long for this image."
+            )
+
+        x = (w - tw) / 2 - bbox[0]
+
+        if bottom:
+            y = h - margin - th - bbox[1]
+        else:
+            y = margin - bbox[1]
+
+        draw.multiline_text(
+            (x, y),
+            caption,
+            font=font,
+            fill="white",
+            stroke_width=stroke,
+            stroke_fill="black",
+            spacing=3,
+            align="center"
+        )
+
+
+    add_caption(top_text)
+    add_caption(bottom_text, bottom=True)
+
+    return meme
+
+
+# Generate all meme variations
+def generate_memes(image, variations):
+
+    return [
+        render_meme(
+            image,
+            variation["top_text"],
+            variation["bottom_text"]
+        )
+        for variation in variations
+    ]
+
+
+# Export selected meme as PNG
+def export_meme(meme):
+
+    buffer = BytesIO()
+    meme.save(buffer, format="PNG")
+
+    return buffer.getvalue()
