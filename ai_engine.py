@@ -36,6 +36,9 @@ def analyze_image(client, image):
                             "Describe its subjects, facial expressions, "
                             "actions, setting, emotional tone, "
                             "and potential humor. "
+                            "If the image contains multiple panels, "
+                            "describe each panel and the relationship "
+                            "between them in reading order. "
                             "Be concise and accurate."
                         )
                     },

@@ -123,3 +123,41 @@ def render_variations(image, variations, mode):
         memes.append(result)
 
     return memes
+
+# Combine multiple reference images
+def combine_images(images, layout="Horizontal"):
+    if not images:
+        raise ValueError("No reference images provided.")
+
+    if len(images) == 1:
+        return images[0].copy()
+    prepared = []
+
+    for image in images:
+        image = image.copy().convert("RGB")
+        image.thumbnail((800, 800))
+        prepared.append(image)
+
+    if layout == "Horizontal":
+        height = max(img.height for img in prepared)
+        width = sum(img.width for img in prepared)
+        canvas = Image.new("RGB", (width, height), "black")
+        x = 0
+
+        for image in prepared:
+            y = (height - image.height) // 2
+            canvas.paste(image, (x, y))
+            x += image.width
+
+    else:
+        width = max(img.width for img in prepared)
+        height = sum(img.height for img in prepared)
+        canvas = Image.new("RGB", (width, height), "black")
+        y = 0
+
+        for image in prepared:
+            x = (width - image.width) // 2
+            canvas.paste(image, (x, y))
+            y += image.height
+
+    return canvas

@@ -4,7 +4,7 @@ from PIL import Image, ImageOps
 from io import BytesIO
 
 from ai_engine import (initialize_client, analyze_image, generate_captions, generate_transformations)
-from meme_renderer import (render_variations, export_meme)
+from meme_renderer import (render_variations, export_meme, combine_images)
 
 # ==============================
 # PAGE CONFIGURATION
@@ -58,17 +58,31 @@ left, right = st.columns([1, 2], gap="large")
 
 with left:
     st.header("1. Create your meme")
-    uploaded_image = st.file_uploader("Upload a reference image", type=["png", "jpg", "jpeg", "webp"])
+    uploaded_images = st.file_uploader("Upload reference images (up to 3)", 
+                                       type=["png", "jpg", "jpeg", "webp"],
+                                       accept_multiple_files=True)
     reference_image = None
 
-    if uploaded_image is not None:
+    if len(uploaded_images) > 3:
+        st.warning("Please upload a maximum of 3 images.")
+    elif uploaded_images:
         try:
-            reference_image = Image.open(BytesIO(uploaded_image.getvalue()))
-            reference_image = ImageOps.exif_transpose(reference_image).convert("RGB")
-            st.image(reference_image, caption="Reference image", width=300)
+            images = []
+            for uploaded_image in uploaded_images:
+                image = Image.open(BytesIO(uploaded_image.getvalue()))
+                image = ImageOps.exif_transpose(image).convert("RGB")
+                images.append(image)
+
+            if len(images) > 1:
+                image_layout = st.radio("Image arrangement", ["Horizontal", "Vertical"], horizontal=True)
+                reference_image = combine_images(images, image_layout)
+            else:
+                reference_image = images[0]
+            st.image(reference_image, caption="Reference template", width=300)
+
         except Exception:
             reference_image = None
-            st.error("Unable to open the uploaded image.")
+            st.error("Unable to open the uploaded images.")
 
     message = st.text_area("What do you want your meme to express?",
                            placeholder="Describe a situation, message or joke...",
