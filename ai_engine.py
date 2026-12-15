@@ -6,9 +6,10 @@ from groq import Groq
 VISION_MODEL = "qwen/qwen3.8-27b"
 TEXT_MODEL = "openai/gpt-oss-120b"
 
+
 # Initialize Groq client
 def initialize_client(api_key):
-    return Groq(api_key=api_key)
+    return Groq(api_key=api_key, timeout=45.0, max_retries=0)
 
 # Convert image into API-compatible format
 def encode_image(image):
@@ -39,7 +40,7 @@ def analyze_image(client, image):
                             "If the image contains multiple panels, "
                             "describe each panel and the relationship "
                             "between them in reading order. "
-                            "Be concise and accurate."
+                            "Do not guess character names. Be concise and accurate."
                         )
                     },
                     {
@@ -69,7 +70,8 @@ def generate_captions(
     message,
     humor_style,
     previous_caption="",
-    feedback=""
+    feedback="",
+    panel_count=0
 ):
 
     prompt = f"""
@@ -98,7 +100,11 @@ Requirements:
 - Follow the intended message and humor style.
 - Keep the captions short, natural and funny.
 - Use a maximum of 12 words per caption.
-- Avoid generic or repetitive jokes.
+- Avoid generic or repetitive jokes. Use a setup and punchline, not an image description.
+- When the user provides specific dialogue, preserve its meaning and speaker order; use short speaker labels if needed.
+- Use the requested caption layout; do not promise unsupported positioning.
+- Do not invent character names or identify them unless the user provided names.
+- Use plain English punctuation and avoid emojis or unusual Unicode characters.
 - Allow an empty top or bottom caption if appropriate.
 - Prioritize the user's feedback when provided.
 - Do not include explanations or hashtags.
@@ -117,6 +123,12 @@ Return only a valid JSON object:
 The variations array must contain exactly four objects.
 """
 
+    if panel_count:
+        prompt += (f"\nPANEL DIALOGUE MODE: There are {panel_count} reference panels in upload/reading order. "
+                   f"For each variation add a panel_texts array of exactly {panel_count} strings, one short dialogue or label per panel. "
+                   "Keep top_text and bottom_text empty. Preserve explicit speaker assignments. "
+                   "If the user supplies exact dialogue, retain it unless feedback requests a rewrite.")
+
     response = client.chat.completions.create(
         model=TEXT_MODEL,
         messages=[
@@ -130,10 +142,10 @@ The variations array must contain exactly four objects.
     )
 
     if response.usage:
-            print(f"Model: {response.model}")
-            print(f"Input tokens: {response.usage.prompt_tokens}")
-            print(f"Output tokens: {response.usage.completion_tokens}")
-            print(f"Total tokens: {response.usage.total_tokens}")
+        print(f"Model: {response.model}")
+        print(f"Input tokens: {response.usage.prompt_tokens}")
+        print(f"Output tokens: {response.usage.completion_tokens}")
+        print(f"Total tokens: {response.usage.total_tokens}")
 
     result = json.loads(response.choices[0].message.content)
 
@@ -150,11 +162,17 @@ The variations array must contain exactly four objects.
             if not isinstance(variation.get(key), str):
                 raise ValueError("Invalid caption format.")
 
+    if panel_count:
+        for variation in variations:
+            texts = variation.get("panel_texts")
+            if not isinstance(texts, list) or len(texts) != panel_count or not all(isinstance(t, str) for t in texts):
+                raise ValueError("The AI returned invalid panel dialogue. Please try again.")
+            variation["top_text"] = variation["bottom_text"] = ""
     return variations
 
 # Generate AI-directed visual transformations
 def generate_transformations(client, image_analysis, message, humor_style, 
-                             mode, previous_variation="", feedback=""):
+                             mode, previous_variation="", feedback="", panel_count=0):
 
     prompt = f"""
 You are MemeForge, an AI creative meme director.
@@ -202,6 +220,12 @@ Requirements:
 - Choose transformations that support the joke.
 - Preserve the recognizable subject.
 - Avoid unnecessary or excessive effects.
+- For multi-panel images, avoid cropping away subjects or rotating excessively.
+- Use plain English punctuation; avoid emojis and unverified character names.
+- If feedback only requests caption changes, preserve the selected visual settings.
+- If only visual changes are requested, preserve the selected captions unless asked otherwise.
+- For explicit dialogue, preserve the intended words and speaker order using short speaker labels.
+- Use the requested caption layout; do not promise unsupported positioning.
 - Follow the user's feedback when provided.
 - Treat previous settings as a starting point.
 - For Image Transformation mode, leave captions empty.
@@ -236,6 +260,12 @@ Return only valid JSON in this format:
 Return exactly four variation objects.
 """
 
+    if panel_count:
+        prompt += (f"\nPANEL DIALOGUE MODE: There are {panel_count} reference panels in upload/reading order. "
+                   f"For each variation add a panel_texts array of exactly {panel_count} strings, one short dialogue or label per panel. "
+                   "Keep top_text and bottom_text empty. Preserve explicit speaker assignments. "
+                   "If the user supplies exact dialogue, retain it unless feedback requests a rewrite.")
+
     response = client.chat.completions.create(
         model=TEXT_MODEL,
         messages=[
@@ -248,10 +278,10 @@ Return exactly four variation objects.
         max_completion_tokens=4096
     )
     if response.usage:
-            print(f"Model: {response.model}")
-            print(f"Input tokens: {response.usage.prompt_tokens}")
-            print(f"Output tokens: {response.usage.completion_tokens}")
-            print(f"Total tokens: {response.usage.total_tokens}")
+        print(f"Model: {response.model}")
+        print(f"Input tokens: {response.usage.prompt_tokens}")
+        print(f"Output tokens: {response.usage.completion_tokens}")
+        print(f"Total tokens: {response.usage.total_tokens}")
 
     result = json.loads(response.choices[0].message.content)
     variations = result.get("variations", [])
@@ -274,4 +304,10 @@ Return exactly four variation objects.
             variation["top_text"] = ""
             variation["bottom_text"] = ""
 
+    if panel_count:
+        for variation in variations:
+            texts = variation.get("panel_texts")
+            if not isinstance(texts, list) or len(texts) != panel_count or not all(isinstance(t, str) for t in texts):
+                raise ValueError("The AI returned invalid panel dialogue. Please try again.")
+            variation["top_text"] = variation["bottom_text"] = ""
     return variations

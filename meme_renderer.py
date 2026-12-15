@@ -1,5 +1,6 @@
 from PIL import Image, ImageDraw, ImageFont
 from io import BytesIO
+import unicodedata
 from image_transformer import transform_image
 
 # Load a suitable meme font
@@ -14,7 +15,7 @@ def load_font(size):
 
 
 # Render captions onto an image
-def render_meme(image, top_text="", bottom_text=""):
+def render_meme(image, top_text="", bottom_text="", caption_scale=1.0):
     meme = image.copy().convert("RGB")
     meme.thumbnail((1600, 1600))
 
@@ -29,10 +30,11 @@ def render_meme(image, top_text="", bottom_text=""):
 
 
     def add_caption(text, bottom=False):
-        text = " ".join(text.upper().split())
+        text = unicodedata.normalize("NFKC", text).translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "..."}))
+        text = " ".join("".join(ch for ch in text.upper() if unicodedata.category(ch) != "Cf").split())
         if not text:
             return
-        font_size = max(10, int(min(w, h) * 0.11))
+        font_size = max(10, int(min(w, h) * 0.11 * max(0.65, min(1.35, float(caption_scale)))))
 
         for size in range(font_size, 5, -1):
             font = load_font(size)
@@ -111,15 +113,33 @@ def export_meme(meme):
     return buffer.getvalue()
 
 # Render variations according to generation mode
-def render_variations(image, variations, mode):
+def render_variations(image, variations, mode, panels=None, layout="Horizontal"):
     memes = []
     for variation in variations:
+        if panels and mode != "Image Transformation":
+            texts = variation.get("panel_texts", [])
+            if len(texts) != len(panels):
+                raise ValueError("Missing panel captions")
+            rendered = []
+            for panel, text in zip(panels, texts):
+                part = panel.copy()
+                if mode == "Combined":
+                    settings = dict(variation.get("settings", {}))
+                    # Protect panel alignment and avoid excessive cropping.
+                    settings["rotation"] = 0
+                    settings["flip"] = False
+                    part = transform_image(part, settings)
+                rendered.append(render_meme(part, "", text, variation.get("caption_scale", 1.0)))
+            result = combine_images(rendered, layout)
+            result.thumbnail((1600, 1600))
+            memes.append(result)
+            continue
         result = image.copy()
 
         if mode in ["Image Transformation", "Combined"]:
             result = transform_image(result, variation.get("settings", {}))
         if mode in ["Caption-based", "Combined"]:
-            result = render_meme(result, variation.get("top_text", ""), variation.get("bottom_text", ""))
+            result = render_meme(result, variation.get("top_text", ""), variation.get("bottom_text", ""), variation.get("caption_scale", 1.0))
         memes.append(result)
 
     return memes
